@@ -1,20 +1,16 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# ScribeAI
 
-# Run and deploy your AI Studio app
+ScribeAI is a real-time, high-accuracy meeting transcription and diarization tool powered by the Gemini 2.5 Live API. It features a futuristic "Sonic Void" aesthetic and provides immediate intelligence outputs including summaries, action items, and decision tracking.
 
-This contains everything you need to run your app locally.
+## Architecture Comparison
 
-View your app in AI Studio: https://ai.studio/apps/drive/1a44wddRctXbsgSA3JOLtorb0CkxwNChg
+| Workflow | Latency | Reliability |
+| :--- | :--- | :--- |
+| **Streaming (Gemini Live)** | **Ultra-Low (<500ms)**. Audio is processed in real-time chunks, providing immediate transcription and feedback. | **Moderate**. Relies on a persistent WebSocket connection. Network interruptions can cause session drops, requiring robust client-side reconnection logic. |
+| **Upload (Rest API)** | **High**. Latency includes Recording Duration + Upload Time + Processing Time. Feedback is only available after the session ends. | **High**. Uses standard HTTP requests with built-in retry mechanisms. Far less sensitive to momentary network jitter or packet loss during recording. |
 
-## Run Locally
+## Design Decisions
 
-**Prerequisites:**  Node.js
+ScribeAI exclusively utilizes the **Streaming** workflow to deliver a "live participant" experience. By utilizing the Gemini Live API over WebSockets, the application provides instant transcription and diarization, allowing users to interact with the intelligence layer (transcripts and speaker ID) as the conversation unfolds.
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+While the Upload workflow offers higher theoretical reliability for archival purposes in unstable network environments, the latency penalty renders it unsuitable for a real-time assistant. To mitigate the reliability risks associated with streaming, the application implements aggressive sample rate matching (16kHz) and client-side error handling to maintain session stability.
