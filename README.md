@@ -1,16 +1,21 @@
 # ScribeAI
 
-ScribeAI is a real-time, high-accuracy meeting transcription and diarization tool powered by the Gemini 2.5 Live API. It features a futuristic "Sonic Void" aesthetic and provides immediate intelligence outputs including summaries, action items, and decision tracking.
+ScribeAI is a real-time, high-accuracy meeting transcription assistant powered by the Gemini 2.5 Live API, surfacing structured intelligence—summaries, action items, decisions—seconds after words are spoken.
+
+## Demo
+
+Experience the workflow end-to-end: [ScribeAI Demo](https://youtu.be/RuUEXCF_5jA).
 
 ## Architecture Comparison
 
-| Workflow | Latency | Reliability |
+| Workflow | Latency Profile | Reliability Characteristics |
 | :--- | :--- | :--- |
-| **Streaming (Gemini Live)** | **Ultra-Low (<500ms)**. Audio is processed in real-time chunks, providing immediate transcription and feedback. | **Moderate**. Relies on a persistent WebSocket connection. Network interruptions can cause session drops, requiring robust client-side reconnection logic. |
-| **Upload (Rest API)** | **High**. Latency includes Recording Duration + Upload Time + Processing Time. Feedback is only available after the session ends. | **High**. Uses standard HTTP requests with built-in retry mechanisms. Far less sensitive to momentary network jitter or packet loss during recording. |
+| **Streaming (Gemini Live)** | **Ultra-low** (<500 ms). Audio arrives as real-time chunks, enabling immediate transcription and feedback during the conversation. | **Moderate**. Requires a long-lived WebSocket session. Network jitter or packet loss can drop the stream, so the client implements retry and backoff strategies. |
+| **Upload (REST API)** | **High** (Recording + Upload + Processing). Insights are only available after the capture completes, which disqualifies it for live coaching scenarios. | **High**. Stateless HTTP with automatic retries makes it resilient even on noisy networks; ideal for archival but not interactivity. |
 
-## Design Decisions
+## Key Design Decisions
 
-ScribeAI exclusively utilizes the **Streaming** workflow to deliver a "live participant" experience. By utilizing the Gemini Live API over WebSockets, the application provides instant transcription and diarization, allowing users to interact with the intelligence layer (transcripts and speaker ID) as the conversation unfolds.
-
-While the Upload workflow offers higher theoretical reliability for archival purposes in unstable network environments, the latency penalty renders it unsuitable for a real-time assistant. To mitigate the reliability risks associated with streaming, the application implements aggressive sample rate matching (16kHz) and client-side error handling to maintain session stability.
+- **Streaming-first intelligence**: Gemini Live provides a “second participant” experience where transcripts, speaker diarization, and insights are generated in place as the meeting evolves.
+- **Aggressive audio normalization**: Input is forced to 16 kHz mono and buffered to maintain sync with Gemini’s expectations, minimizing transcription drift.
+- **Client-side resilience**: WebSocket reconnects, exponential backoff, and optimistic UI states reduce perceived downtime when the stream hiccups.
+- **Upload as a fallback**: While not the default, the REST workflow remains available for post-call archival when reliability outweighs latency.
