@@ -1,0 +1,7 @@
+{
+  "name": "ScribeAI",
+  "description": "A real-time, high-accuracy meeting transcription and diarization tool powered by Gemini 2.5 Live API.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
