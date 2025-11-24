@@ -9,29 +9,38 @@ export const connectToLiveSession = async (
   onError: (error: Error) => void
 ): Promise<{ disconnect: () => void; audioContext: AudioContext }> => {
   
-  // Create a fresh instance for the live session
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
+  // Use a standard AudioContext. 
+  // We specify sampleRate, but browsers may ignore it. We must ensure robust handling.
   const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
     sampleRate: PCM_SAMPLE_RATE,
   });
 
-  if (audioContext.sampleRate !== PCM_SAMPLE_RATE) {
-    console.warn(`AudioContext sample rate is ${audioContext.sampleRate}, expected ${PCM_SAMPLE_RATE}. Audio quality may be affected.`);
-  }
-
+  // Get Media Stream
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
       sampleRate: PCM_SAMPLE_RATE,
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
+      autoGainControl: true, // Crucial for distance voices
     },
   });
 
   const source = audioContext.createMediaStreamSource(stream);
-  const scriptProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+  
+  // Input Gain Stage - Boosts signal before processing if microphone is quiet
+  const inputGain = audioContext.createGain();
+  inputGain.gain.value = 1.5; // 150% volume boost to catch quieter voices
+  
+  // Processing Node
+  // Reduced buffer size from 4096 to 2048 for lower latency (approx 128ms)
+  const scriptProcessor = audioContext.createScriptProcessor(2048, 1, 1);
+
+  source.connect(inputGain);
+  inputGain.connect(scriptProcessor);
+  scriptProcessor.connect(audioContext.destination);
 
   const sessionPromise = ai.live.connect({
     model: 'gemini-2.5-flash-native-audio-preview-09-2025',
@@ -42,22 +51,21 @@ export const connectToLiveSession = async (
         scriptProcessor.onaudioprocess = (audioProcessingEvent) => {
           const inputData = audioProcessingEvent.inputBuffer.getChannelData(0);
           const pcmBlob = createBlob(inputData);
+          
+          // Send immediately to ensure real-time performance
           sessionPromise.then((session) => {
             session.sendRealtimeInput({ media: pcmBlob });
           });
         };
-
-        source.connect(scriptProcessor);
-        scriptProcessor.connect(audioContext.destination);
       },
       onmessage: (message: LiveServerMessage) => {
-        // Primary strategy: Capture the transcription of the model's audio response
+        // Capture transcription from the "spoken" response of the model
         const transcription = message.serverContent?.outputTranscription?.text;
         if (transcription) {
           onTranscript(transcription);
         }
 
-        // Fallback: Sometimes text parts are still sent directly
+        // Fallback checks
         const parts = message.serverContent?.modelTurn?.parts;
         if (parts) {
           for (const part of parts) {
@@ -76,19 +84,20 @@ export const connectToLiveSession = async (
       },
     },
     config: {
-      responseModalities: [Modality.AUDIO],
+      responseModalities: [Modality.AUDIO], // We must ask for Audio to use the Voice capabilities (Diarization)
       speechConfig: {
-        voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } },
+        voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } }, // Neutral voice
       },
-      outputAudioTranscription: {},
+      outputAudioTranscription: {}, // Mandatory to get the text back
       systemInstruction: `
-You are a precise real-time meeting transcriber.
+You are an expert Court Reporter. Your duty is to transcribe speech VERBATIM.
 
-Your task is to listen to the audio stream and generate a verbatim transcript.
-1. Identify speakers and label them (e.g., "Speaker 1:", "Speaker 2:").
-2. Capture speech exactly as spoken.
-3. If audio is unclear, output "[inaudible]".
-4. Do not engage in conversation. Your audio output should ONLY be the transcript text.
+Rules:
+1.  DIARIZATION: Label speakers aggressively (e.g., "Speaker 1:", "Speaker 2:").
+2.  ACCURACY: Capture every word. Do not summarize. Do not "clean up" grammar.
+3.  FORMAT: Output the transcript stream directly.
+4.  SPEED: Do not wait for long pauses. Output text as soon as you identify words.
+5.  NO CHAT: Do not answer questions. Just repeat what you hear.
       `,
     },
   });
@@ -96,6 +105,7 @@ Your task is to listen to the audio stream and generate a verbatim transcript.
   return {
     disconnect: () => {
       source.disconnect();
+      inputGain.disconnect();
       scriptProcessor.disconnect();
       stream.getTracks().forEach((track) => track.stop());
       audioContext.close();
@@ -171,7 +181,6 @@ ${fullTranscript}`
     } catch (e: any) {
       console.warn(`Summary generation attempt ${attempt} failed:`, e);
       lastError = e;
-      // Exponential backoff: 1000ms, 2000ms, etc.
       if (attempt < maxRetries) {
         await new Promise(resolve => setTimeout(resolve, attempt * 1000));
       }

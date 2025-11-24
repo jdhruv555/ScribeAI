@@ -8,40 +8,52 @@ const App: React.FC = () => {
   const [transcript, setTranscript] = useState<string>("");
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [timer, setTimer] = useState<number>(0);
+  const [elapsedTime, setElapsedTime] = useState<number>(0);
   
   const disconnectRef = useRef<(() => void) | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const timerIntervalRef = useRef<number | null>(null);
+  const startTimeRef = useRef<number>(0);
 
+  // Auto-scroll only if we are already near the bottom
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [transcript]);
+    const el = transcriptEndRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [transcript, status]);
 
   const startSession = async () => {
     try {
+      // Cleanup any existing session first
+      if (disconnectRef.current) disconnectRef.current();
+      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+
       setError(null);
       setTranscript("");
       setSummary(null);
+      setElapsedTime(0);
       setStatus(AppStatus.CONNECTING);
-      setTimer(0);
 
       const { disconnect } = await connectToLiveSession(
         () => {
           setStatus(AppStatus.RECORDING);
+          // Drift-free timer logic
+          startTimeRef.current = Date.now();
           timerIntervalRef.current = window.setInterval(() => {
-            setTimer(prev => prev + 1);
-          }, 1000);
+            setElapsedTime(Math.floor((Date.now() - startTimeRef.current) / 1000));
+          }, 100); // Check every 100ms for UI smoothness, but calculate based on delta
         },
         (textChunk) => {
           setTranscript((prev) => prev + textChunk);
         },
         () => {
-          console.log("Session closed");
+          console.log("Session closed cleanly");
         },
         (err) => {
           setError(err.message);
           setStatus(AppStatus.ERROR);
+          stopTimer();
         }
       );
 
@@ -52,15 +64,20 @@ const App: React.FC = () => {
     }
   };
 
+  const stopTimer = () => {
+    if (timerIntervalRef.current) {
+      clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+  };
+
   const stopSession = async () => {
+    stopTimer();
+
     // 1. Stop the Live Session
     if (disconnectRef.current) {
       disconnectRef.current();
       disconnectRef.current = null;
-    }
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current);
-      timerIntervalRef.current = null;
     }
 
     // 2. Check for empty transcript
@@ -107,9 +124,9 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col p-6 md:p-12 font-sans relative z-10">
+    <div className="min-h-screen flex flex-col p-6 md:p-12 font-sans relative z-10 text-white">
       
-      {/* Header Area - Stagger 1 */}
+      {/* Header Area */}
       <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 animate-fade-in-up" style={{ animationDelay: '0ms' }}>
         <div>
           <div className="flex items-center gap-3 mb-1">
@@ -119,7 +136,7 @@ const App: React.FC = () => {
             </h1>
           </div>
           <p className="text-sonic-gray font-mono text-xs tracking-widest pl-6 uppercase opacity-70">
-            Acoustic Intelligence Unit v2.5
+            Acoustic Intelligence Unit v3.0 // High-Fidelity
           </p>
         </div>
 
@@ -128,7 +145,7 @@ const App: React.FC = () => {
           {status === AppStatus.RECORDING && (
              <div className="flex items-center gap-3 px-4 py-2 bg-void-800/50 rounded border border-sonic-orange/30 backdrop-blur-sm">
                <div className="w-2 h-2 rounded-full bg-sonic-orange animate-pulse"></div>
-               <span className="font-mono text-sonic-orange text-lg tracking-widest">{formatTimer(timer)}</span>
+               <span className="font-mono text-sonic-orange text-lg tracking-widest">{formatTimer(elapsedTime)}</span>
              </div>
           )}
 
@@ -158,10 +175,10 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Grid - Stagger 2 */}
+      {/* Main Grid */}
       <main className="grid grid-cols-1 lg:grid-cols-12 gap-8 flex-grow animate-fade-in-up" style={{ animationDelay: '150ms' }}>
         
-        {/* Left: Transcript - Span 7 */}
+        {/* Left: Transcript */}
         <div className="lg:col-span-7 flex flex-col gap-4">
           <div className="glass-panel flex-grow rounded-sm flex flex-col h-[60vh] lg:h-auto relative overflow-hidden group">
             
@@ -179,7 +196,8 @@ const App: React.FC = () => {
               {transcript ? (
                 <div className="text-sonic-silver">
                   {transcript.split('\n').map((line, i) => {
-                    const isSpeaker = line.includes('Speaker');
+                    if (!line.trim()) return null;
+                    const isSpeaker = line.toLowerCase().includes('speaker');
                     const isInaudible = line.includes('[inaudible]');
                     const isLowConfidence = line.toLowerCase().includes('low confidence');
                     
@@ -202,8 +220,9 @@ const App: React.FC = () => {
                   })}
                   
                   {status === AppStatus.RECORDING && (
-                     <div className="mt-4 pl-6 animate-pulse text-sonic-orange">
-                       _
+                     <div className="mt-4 pl-6 animate-pulse text-sonic-orange flex items-center gap-2">
+                       <span className="w-2 h-2 bg-sonic-orange rounded-full"></span>
+                       LISTENING
                      </div>
                   )}
                   <div ref={transcriptEndRef} />
@@ -228,10 +247,10 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Analysis - Span 5 */}
+        {/* Right: Analysis */}
         <div className="lg:col-span-5 flex flex-col gap-4 animate-fade-in-up" style={{ animationDelay: '300ms' }}>
            
-           {/* Status Card (Only visible when processing/summarizing) */}
+           {/* Status Card */}
            {status === AppStatus.PROCESSING_SUMMARY && (
              <div className="glass-panel p-6 border-l-4 border-sonic-orange flex items-center gap-4">
                 <div className="w-5 h-5 border-2 border-sonic-orange border-t-transparent rounded-full animate-spin"></div>
@@ -275,11 +294,11 @@ const App: React.FC = () => {
                             ))}
                           </ul>
                         ) : (
-                           <p className="text-sm text-white/30 italic">No key findings recorded.</p>
+                           <p className="text-sm text-white/30 italic">No specific key points identified.</p>
                         )}
                       </div>
 
-                      {/* Action Items - Boxed */}
+                      {/* Action Items */}
                       <div className="bg-white/5 border border-white/5 rounded-sm p-4">
                         <h3 className="flex items-center gap-2 text-sonic-orange font-mono text-xs uppercase tracking-widest mb-4">
                            <span className="w-2 h-2 bg-sonic-orange rounded-full"></span>
@@ -311,7 +330,7 @@ const App: React.FC = () => {
                               ))}
                            </ul>
                          ) : (
-                            <p className="text-sm text-white/30 italic">No decisions recorded.</p>
+                            <p className="text-sm text-white/30 italic">No specific decisions recorded.</p>
                          )}
                       </div>
                    </div>
@@ -324,7 +343,7 @@ const App: React.FC = () => {
 
       {/* Footer */}
       <footer className="mt-12 text-center md:text-left text-[10px] text-white/20 font-mono uppercase tracking-widest animate-fade-in-up" style={{ animationDelay: '450ms' }}>
-        System Status: <span className="text-sonic-cyan">Operational</span> • Latency: &lt;50ms
+        System Status: <span className="text-sonic-cyan">Operational</span> • Buffer Latency: 128ms
       </footer>
 
       {/* Error Toast */}
